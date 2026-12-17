@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BotC Virtual Cam</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f6f7;
+      --surface: #ffffff;
+      --surface-muted: #f0f1f3;
+      --border: #dcdfe4;
+      --text: #181a1f;
+      --text-muted: #5c6370;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --ok: #15803d;
+      --ok-bg: #dcfce7;
+      --off-bg: #e5e7eb;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141518;
+        --surface: #1c1e22;
+        --surface-muted: #24272d;
+        --border: #31353e;
+        --text: #eceef2;
+        --text-muted: #9aa1ae;
+        --accent: #3b82f6;
+        --accent-hover: #2563eb;
+        --ok: #4ade80;
+        --ok-bg: #14532d66;
+        --off-bg: #2c3038;
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 28px 20px 40px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    .app {
+      max-width: 720px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .title-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .title-group img {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .badge {
+      font-size: 12px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
+
+    .badge.off {
+      background: var(--off-bg);
+      color: var(--text-muted);
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: 260px 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+
+    @media (max-width: 640px) {
+      .panel {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .preview-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .dropzone {
+      position: relative;
+      width: 260px;
+      height: 260px;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #000;
+    }
+
+    .dropzone.dragging {
+      outline: 2px dashed var(--accent);
+      outline-offset: 2px;
+    }
+
+    .dropzone canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .drop-hint {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.68);
+      color: #fff;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.12s ease;
+    }
+
+    .dropzone.dragging .drop-hint {
+      opacity: 1;
+    }
+
+    .progress-row {
+      display: none;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .progress-row.active {
+      display: flex;
+    }
+
+    progress {
+      flex: 1;
+      height: 8px;
+      accent-color: var(--accent);
+    }
+
+    .status {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      min-height: 1.4em;
+      word-break: break-word;
+    }
+
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      font: inherit;
+      font-weight: 500;
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    button:hover:not(:disabled) {
+      filter: brightness(0.96);
+    }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    button.small {
+      padding: 3px 9px;
+      font-size: 12px;
+    }
+
+    button:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .segmented {
+      display: inline-grid;
+      grid-template-columns: 1fr 1fr;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--surface-muted);
+    }
+
+    .segmented button {
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      padding: 6px 10px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .segmented button + button {
+      border-left: 1px solid var(--border);
+    }
+
+    .segmented button.active {
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .segmented button.empty {
+      opacity: 0.5;
+    }
+
+    .row-inline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .check-row input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      accent-color: var(--accent);
+    }
+
+    .color-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    input[type="color"] {
+      width: 32px;
+      height: 26px;
+      padding: 1px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .divider {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 2px 0;
+    }
+
+    .notes {
+      margin-top: 16px;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    .notes p {
+      margin: 0 0 6px;
+    }
+
+    .notes p:last-child {
+      margin-bottom: 0;
+    }
+
+    .notes strong {
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div class="title-group">
+        <img src="icons/icon48.png" alt="">
+        <h1>BotC Virtual Cam</h1>
+      </div>
+      <span class="badge" id="badge">Active</span>
+    </header>
+
+    <section class="panel">
+      <div class="preview-col">
+        <div class="dropzone" id="dropzone">
+          <canvas id="preview" width="480" height="480"></canvas>
+          <div class="drop-hint">Drop image, GIF, or video</div>
+        </div>
+        <div class="progress-row" id="progressRow">
+          <progress id="progress" max="100" value="0"></progress>
+          <button type="button" class="small" id="cancelBtn">Cancel</button>
+        </div>
+        <div class="status" id="status">Drop a file onto the preview or click Choose file.</div>
+      </div>
+
+      <div class="controls">
+        <div class="actions">
+          <button type="button" class="primary" id="pickFile">Choose file…</button>
+          <button type="button" id="clearBtn">Remove</button>
+          <input
+            type="file"
+            id="fileInput"
+            accept="image/*,video/*,.gif,.webp,.png,.jpg,.jpeg,.mp4,.m4v,.webm,.mov,.ogv,.ogg,.mkv"
+            hidden
+          >
+        </div>
+
+        <div class="field">
+          <span class="field-label">Active source</span>
+          <div class="segmented" role="group" aria-label="Active source">
+            <button type="button" id="srcImageBtn">Image</button>
+            <button type="button" id="srcVideoBtn">Video / GIF</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Framing (480×480 square)</span>
+          <div class="segmented" role="group" aria-label="Framing">
+            <button type="button" id="fitCoverBtn">Crop to square</button>
+            <button type="button" id="fitContainBtn">Fit with bars</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Video frame rate</span>
+          <div class="segmented" role="group" aria-label="Video frame rate">
+            <button type="button" id="fps15Btn">15 fps (default)</button>
+            <button type="button" id="fps30Btn">30 fps (smooth)</button>
+          </div>
+        </div>
+
+        <div class="row-inline">
+          <span>Background fill</span>
+          <label class="color-wrap">
+            <span class="mono" id="bgHex">#000000</span>
+            <input type="color" id="bg" value="#000000">
+          </label>
+        </div>
+
+        <hr class="divider">
+
+        <label class="check-row">
+          <input type="checkbox" id="enabled" checked>
+          <span>Enable virtual camera on botc.app</span>
+        </label>
+
+        <label class="check-row">
+          <input type="checkbox" id="preferVirtual">
+          <span>Use even when a real webcam is connected</span>
+        </label>
+      </div>
+    </section>
+
+    <section class="notes">
+      <p><strong>Setup on botc.app:</strong> Reload any open tab after installing, open Video Settings, and select <strong>BotC Virtual Cam</strong>. Changes here apply live mid-game.</p>
+      <p><strong>Supported formats:</strong> PNG, JPEG, WebP, SVG, animated GIF/WebP, MP4, WebM, MOV, and other browser-supported video formats. Non-square media is automatically cropped (or letterboxed); clips longer than 60 s are trimmed, audio is removed, and 30 fps automatically steps down on clips over 20 s to keep memory low.</p>
+      <p><strong>Mirroring:</strong> Your self-preview on botc.app is mirrored by default; other players always see your avatar the right way round.</p>
+    </section>
+  </main>
+
+  <script src="extract.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

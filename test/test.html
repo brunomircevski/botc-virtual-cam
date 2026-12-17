@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BotC Virtual Cam – Core Test</title>
+</head>
+<body>
+<pre id="out">running</pre>
+<script src="../src/inject.js"></script>
+<script>
+const TAG = '__botcVirtualCam';
+const DEVICE_ID = 'botc-virtual-cam-0001';
+const LABEL = 'BotC Virtual Cam';
+
+// Build a non-square 300x200 test image: red background with a blue center square (60x60)
+// and a green strip on the far left (0..30) that gets cropped out in "cover" mode.
+const srcCanvas = document.createElement('canvas');
+srcCanvas.width = 300;
+srcCanvas.height = 200;
+const sctx = srcCanvas.getContext('2d');
+sctx.fillStyle = '#ff0000';
+sctx.fillRect(0, 0, 300, 200);
+sctx.fillStyle = '#00ff00';
+sctx.fillRect(0, 0, 30, 200);
+sctx.fillStyle = '#0000ff';
+sctx.fillRect(120, 70, 60, 60);
+
+const testImage = {
+  id: 'test-img-1',
+  name: 'test.png',
+  dataUrl: srcCanvas.toDataURL('image/png'),
+  width: 300,
+  height: 200,
+  sourceWidth: 300,
+  sourceHeight: 200,
+};
+
+let cfg = {
+  enabled: true,
+  fit: 'cover',
+  bg: '#000000',
+  preferVirtual: false,
+  source: 'image',
+  hasImage: true,
+  hasVideo: false,
+};
+
+function post(type, payload) {
+  window.postMessage({ [TAG]: type, json: JSON.stringify(payload) }, location.origin);
+}
+
+function sync(withImage) {
+  post('settings', cfg);
+  if (withImage) post('image', testImage);
+}
+
+window.addEventListener('message', (e) => {
+  if (e.data && e.data[TAG] === 'hello') sync(true);
+});
+sync(true);
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function samplePixels(track, points) {
+  const v = document.createElement('video');
+  v.muted = true;
+  v.playsInline = true;
+  v.srcObject = new MediaStream([track]);
+  await v.play();
+  await sleep(300);
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth;
+  c.height = v.videoHeight;
+  const g = c.getContext('2d');
+  g.drawImage(v, 0, 0);
+  const read = ([x, y]) => [...g.getImageData(x, y, 1, 1).data].slice(0, 3);
+  return {
+    size: `${v.videoWidth}x${v.videoHeight}`,
+    pixels: points.map(read),
+  };
+}
+
+(async () => {
+  const R = { passed: false };
+  try {
+    await sleep(300);
+
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    R.firstDevice = devs[0] ? { kind: devs[0].kind, label: devs[0].label, deviceId: devs[0].deviceId } : null;
+    const permStatus = navigator.permissions ? await navigator.permissions.query({ name: 'camera' }) : null;
+    R.perm = permStatus ? permStatus.state : 'unsupported';
+    let permEventTargetOk = !permStatus;
+    if (permStatus) {
+      const noop = () => {};
+      permStatus.addEventListener('change', noop);
+      permStatus.removeEventListener('change', noop);
+      permEventTargetOk = true;
+    }
+    R.permEventTargetOk = permEventTargetOk;
+
+    // Standard camera selection with square 480x480 constraints
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        width: { min: 320, ideal: 480 },
+        height: { min: 320, ideal: 480 },
+        aspectRatio: 1,
+        deviceId: { exact: DEVICE_ID },
+      },
+    });
+    const track = stream.getVideoTracks()[0];
+    R.trackLabel = track.label;
+    R.settings = track.getSettings();
+
+    // Cover mode: 300x200 scaled to 720x480 -> green left strip (0..72px off-screen) cropped away
+    // Center (240,240) = blue, left edge (10,240) = red, top edge (240,10) = red
+    R.cover = await samplePixels(track, [[240, 240], [10, 240], [240, 10]]);
+
+    // Switch live to contain mode: top (240,20) = black bar, left (10,240) = green strip, center = blue
+    cfg.fit = 'contain';
+    sync(false);
+    await sleep(250);
+    R.contain = await samplePixels(track, [[240, 20], [10, 240], [240, 240]]);
+
+    // Standard WebRTC loopback encodes frames continuously
+    const pcA = new RTCPeerConnection();
+    const pcB = new RTCPeerConnection();
+    pcA.onicecandidate = (e) => e.candidate && pcB.addIceCandidate(e.candidate);
+    pcB.onicecandidate = (e) => e.candidate && pcA.addIceCandidate(e.candidate);
+    pcA.addTrack(track, stream);
+    await pcA.setLocalDescription();
+    await pcB.setRemoteDescription(pcA.localDescription);
+    await pcB.setLocalDescription();
+    await pcA.setRemoteDescription(pcB.localDescription);
+    await sleep(2500);
+    const stats = await pcA.getStats();
+    let framesEncoded = 0;
+    stats.forEach((rep) => {
+      if (rep.type === 'outbound-rtp' && rep.kind === 'video') {
+        framesEncoded += rep.framesEncoded || 0;
+      }
+    });
+    R.webrtcFramesEncoded = framesEncoded;
+    pcA.close();
+    pcB.close();
+
+    // Stopping another stream from the same virtual camera must not stop the first track
+    const s2 = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: DEVICE_ID } } });
+    s2.getTracks().forEach((t) => t.stop());
+    R.afterOtherStop = track.readyState;
+
+    // Assertions
+    const isBlue = ([r, g, b]) => b > 180 && r < 80 && g < 80;
+    const isRed = ([r, g, b]) => r > 180 && g < 80 && b < 80;
+    const isGreen = ([r, g, b]) => g > 180 && r < 80 && b < 80;
+    const isBlack = ([r, g, b]) => r < 40 && g < 40 && b < 40;
+
+    const checks = {
+      listedFirst: R.firstDevice && R.firstDevice.label === LABEL && R.firstDevice.deviceId === DEVICE_ID,
+      permGranted: R.perm === 'granted' && R.permEventTargetOk,
+      square480: R.cover.size === '480x480' && R.settings.width === 480 && R.settings.height === 480,
+      coverCropOk: isBlue(R.cover.pixels[0]) && isRed(R.cover.pixels[1]) && isRed(R.cover.pixels[2]),
+      containBarsOk: isBlack(R.contain.pixels[0]) && isGreen(R.contain.pixels[1]) && isBlue(R.contain.pixels[2]),
+      webrtcEncoded: R.webrtcFramesEncoded > 0,
+      trackStillLive: R.afterOtherStop === 'live',
+    };
+    R.checks = checks;
+    R.passed = Object.values(checks).every(Boolean);
+
+    track.stop();
+  } catch (err) {
+    R.error = `${err.name}: ${err.message}`;
+  }
+
+  document.getElementById('out').textContent = JSON.stringify(R, null, 2);
+  await fetch('/result/core-result.json', { method: 'POST', body: JSON.stringify(R, null, 2) });
+})();
+</script>
+</body>
+</html>

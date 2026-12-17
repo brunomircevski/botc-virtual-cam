@@ -1,0 +1,50 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    env:
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build Chrome and Firefox packages
+        run: node scripts/build.mjs
+
+      - name: Sign Firefox XPI (optional, when AMO secrets are configured)
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && env.AMO_JWT_ISSUER != '' && env.AMO_JWT_SECRET != '' }}
+        run: |
+          VERSION=$(node -p "require('./src/manifests/base.json').version")
+          npx --yes web-ext@8 sign \
+            --channel=unlisted \
+            --source-dir=dist/firefox \
+            --artifacts-dir=dist/signed-firefox \
+            --api-key="$AMO_JWT_ISSUER" \
+            --api-secret="$AMO_JWT_SECRET"
+          SIGNED_XPI=$(ls dist/signed-firefox/*.xpi | head -n 1)
+          cp "$SIGNED_XPI" "dist/botc-virtual-cam-firefox-v${VERSION}.xpi"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/botc-virtual-cam-chrome-*.zip
+            dist/botc-virtual-cam-firefox-*.xpi

@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>BotC Virtual Cam – Media &amp; Examples Test</title>
+</head>
+<body>
+<pre id="out">running</pre>
+<script src="../src/inject.js"></script>
+<script src="../src/extract.js"></script>
+<script>
+const TAG = '__botcVirtualCam';
+const DEVICE_ID = 'botc-virtual-cam-0001';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let cfg = {
+  enabled: true,
+  fit: 'cover',
+  bg: '#000000',
+  preferVirtual: false,
+  source: 'video',
+  hasImage: false,
+  hasVideo: false,
+};
+
+function post(type, payload) {
+  window.postMessage({ [TAG]: type, json: JSON.stringify(payload) }, location.origin);
+}
+
+function sendVideo(vid) {
+  cfg.hasVideo = Boolean(vid);
+  post('settings', cfg);
+  if (!vid) {
+    post('videoStart', null);
+    return;
+  }
+  post('videoStart', { id: vid.id, fps: vid.fps, frameCount: vid.frames.length });
+  for (let i = 0; i < vid.frames.length; i += 30) {
+    post('videoChunk', { id: vid.id, offset: i, frames: vid.frames.slice(i, i + 30) });
+  }
+  post('videoEnd', { id: vid.id });
+}
+
+function sendImage(im) {
+  cfg.hasImage = Boolean(im);
+  post('settings', cfg);
+  post('image', im);
+}
+
+window.addEventListener('message', (e) => {
+  if (e.data && e.data[TAG] === 'hello') post('settings', cfg);
+});
+
+// Record a 2s 640x360 (16:9) WebM: first half red, second half green, with a 100px blue bar on the left.
+async function recordNonSquareClip() {
+  const c = document.createElement('canvas');
+  c.width = 640;
+  c.height = 360;
+  const g = c.getContext('2d');
+  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm';
+  const rec = new MediaRecorder(c.captureStream(30), { mimeType });
+  const chunks = [];
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const t0 = performance.now();
+  const paint = () => {
+    const dt = performance.now() - t0;
+    g.fillStyle = dt < 1000 ? '#ff0000' : '#00ff00';
+    g.fillRect(0, 0, 640, 360);
+    g.fillStyle = '#0000ff';
+    g.fillRect(0, 0, 100, 360);
+  };
+  paint();
+  rec.start();
+  const iv = setInterval(paint, 20);
+  await sleep(2000);
+  clearInterval(iv);
+  rec.stop();
+  await new Promise((r) => (rec.onstop = r));
+  return new File(chunks, 'clip.webm', { type: 'video/webm' });
+}
+
+// Valid 2-frame animated 4x4 GIF (frame 0 = red 250ms, frame 1 = blue 250ms)
+function makeAnimatedGifFile() {
+  const b64 = "R0lGODlhBAAEAIcAAP8AAAAA/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQIGQAAACwAAAAABAAEAAAICQABCBxIsCCAgAAh+QQIGQAAACwAAAAABAAEAIf/AAAAAP8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICQADCBxIsGCAgAA7";
+  const raw = atob(b64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return new File([bytes], 'anim.gif', { type: 'image/gif' });
+}
+
+async function sampleColors(track, points) {
+  const v = document.createElement('video');
+  v.muted = true;
+  v.playsInline = true;
+  v.srcObject = new MediaStream([track]);
+  await v.play();
+  await sleep(220);
+  const c = document.createElement('canvas');
+  c.width = 480;
+  c.height = 480;
+  const g = c.getContext('2d');
+  g.drawImage(v, 0, 0, 480, 480);
+  const classify = ([x, y]) => {
+    const [r, gg, b] = g.getImageData(x, y, 1, 1).data;
+    if (r > 150 && gg < 100 && b < 100) return 'red';
+    if (gg > 150 && r < 100 && b < 100) return 'green';
+    if (b > 150 && r < 100 && gg < 100) return 'blue';
+    if (r + gg + b < 60) return 'black';
+    return `rgb(${r},${gg},${b})`;
+  };
+  return points.map(classify);
+}
+
+async function sampleNonBlack(track) {
+  const v = document.createElement('video');
+  v.muted = true;
+  v.playsInline = true;
+  v.srcObject = new MediaStream([track]);
+  await v.play();
+  await sleep(250);
+  const c = document.createElement('canvas');
+  c.width = 480;
+  c.height = 480;
+  const g = c.getContext('2d');
+  g.drawImage(v, 0, 0, 480, 480);
+  const [r, gg, b] = g.getImageData(240, 240, 1, 1).data;
+  return { size: `${v.videoWidth}x${v.videoHeight}`, centerRgb: [r, gg, b], nonBlack: r + gg + b > 30 };
+}
+
+async function fetchAsFile(url, name, type) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  const blob = await res.blob();
+  return new File([blob], name, { type: type || blob.type });
+}
+
+(async () => {
+  const R = { passed: false };
+  try {
+    // 1. Non-square WebM clip: auto-crop (cover) vs fit with bars (contain) + looping
+    const clip = await recordNonSquareClip();
+    const vid = await processMediaFile(clip);
+    R.syntheticVideo = {
+      kind: vid.kind,
+      frames: vid.frames.length,
+      fps: vid.fps,
+      size: `${vid.width}x${vid.height}`,
+      source: `${vid.sourceWidth}x${vid.sourceHeight}`,
+      duration: +vid.duration.toFixed(2),
+    };
+    cfg.source = 'video';
+    cfg.fit = 'cover';
+    sendVideo(vid);
+    await sleep(300);
+
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: DEVICE_ID } } });
+    const track = stream.getVideoTracks()[0];
+
+    const seen = new Set();
+    let coverLeftCropped = true;
+    for (let i = 0; i < 8; i++) {
+      const [center, left] = await sampleColors(track, [[240, 240], [5, 240]]);
+      seen.add(center);
+      if (left === 'blue') coverLeftCropped = false;
+      await sleep(240);
+    }
+    R.syntheticLoopBothColors = seen.has('red') && seen.has('green');
+    R.syntheticCoverCropped = coverLeftCropped;
+
+    cfg.fit = 'contain';
+    post('settings', cfg);
+    await sleep(200);
+    R.syntheticContain = await sampleColors(track, [[240, 20], [5, 240], [240, 240]]);
+
+    // 2. Animated GIF decoding + animation check
+    const gifFile = makeAnimatedGifFile();
+    const gifRes = await processMediaFile(gifFile);
+    R.animatedGif = {
+      kind: gifRes.kind,
+      frames: gifRes.frames ? gifRes.frames.length : 0,
+      fps: gifRes.fps,
+      duration: gifRes.duration ? +gifRes.duration.toFixed(2) : 0,
+    };
+    cfg.fit = 'cover';
+    sendVideo(gifRes);
+    await sleep(150);
+    const gifSeen = new Set();
+    for (let i = 0; i < 6; i++) {
+      const [center] = await sampleColors(track, [[240, 240]]);
+      gifSeen.add(center);
+      await sleep(140);
+    }
+    R.animatedGifColors = [...gifSeen];
+
+    // 2b. SVG static image support (createImageBitmap rejects SVG; fallback must succeed)
+    const svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="#00ff00"/></svg>';
+    const svgFile = new File([svgText], 'avatar.svg', { type: 'image/svg+xml' });
+    const svgRes = await processMediaFile(svgFile);
+    R.svgImage = { kind: svgRes.kind, size: `${svgRes.width}x${svgRes.height}` };
+
+    // 3. Real example files in examples/
+    const exImgFile = await fetchAsFile('../examples/botc.jpeg', 'botc.jpeg', 'image/jpeg');
+    const exImg = await processMediaFile(exImgFile);
+    cfg.source = 'image';
+    sendImage(exImg);
+    await sleep(250);
+    const exImgSample = await sampleNonBlack(track);
+    R.exampleJpeg = {
+      kind: exImg.kind,
+      source: `${exImg.sourceWidth}x${exImg.sourceHeight}`,
+      stored: `${exImg.width}x${exImg.height}`,
+      render: exImgSample,
+    };
+
+    const exXmasFile = await fetchAsFile('../examples/botc_christmas.mp4', 'botc_christmas.mp4', 'video/mp4');
+    const tXmas = performance.now();
+    const exXmas = await processMediaFile(exXmasFile, () => {}, null, { targetFps: 30 });
+    cfg.source = 'video';
+    sendVideo(exXmas);
+    await sleep(350);
+    const exXmasSample = await sampleNonBlack(track);
+    R.exampleChristmas = {
+      kind: exXmas.kind,
+      frames: exXmas.frames.length,
+      uniqueFrames: new Set(exXmas.frames).size,
+      fps: exXmas.fps,
+      trackFps: track.getSettings().frameRate,
+      duration: +exXmas.duration.toFixed(2),
+      truncated: exXmas.truncated,
+      extractMs: Math.round(performance.now() - tXmas),
+      storageKB: Math.round(exXmas.frames.join('').length / 1024),
+      render: exXmasSample,
+    };
+
+    const exSnowFile = await fetchAsFile('../examples/botc_snow.mp4', 'botc_snow.mp4', 'video/mp4');
+    const tSnow = performance.now();
+    const exSnow = await processMediaFile(exSnowFile);
+    sendVideo(exSnow);
+    await sleep(350);
+    const exSnowSample = await sampleNonBlack(track);
+    R.exampleSnow = {
+      kind: exSnow.kind,
+      frames: exSnow.frames.length,
+      uniqueFrames: new Set(exSnow.frames).size,
+      fps: exSnow.fps,
+      duration: +exSnow.duration.toFixed(2),
+      truncated: exSnow.truncated,
+      extractMs: Math.round(performance.now() - tSnow),
+      storageKB: Math.round(exSnow.frames.join('').length / 1024),
+      render: exSnowSample,
+    };
+
+    // Assertions
+    const checks = {
+      videoMaxIs60s: VIDEO_MAX_SECONDS === 60,
+      syntheticCoverCropOk: R.syntheticCoverCropped,
+      syntheticContainOk: R.syntheticContain[0] === 'black' && R.syntheticContain[1] === 'blue',
+      gifAnimatedOk: R.animatedGif.kind === 'animation' && gifSeen.has('red') && gifSeen.has('blue'),
+      svgImageOk: svgRes.kind === 'image' && svgRes.width === 120 && svgRes.height === 120,
+      exampleJpegOk: exImg.kind === 'image' && exImgSample.size === '480x480' && exImgSample.nonBlack,
+      exampleChristmas30fpsOk:
+        exXmas.kind === 'video' &&
+        !exXmas.truncated &&
+        exXmas.fps === 30 &&
+        R.exampleChristmas.trackFps === 30 &&
+        exXmas.frames.length >= 445 &&
+        R.exampleChristmas.uniqueFrames >= 250 &&
+        exXmasSample.size === '480x480' &&
+        exXmasSample.nonBlack,
+      exampleSnowOk:
+        exSnow.kind === 'video' &&
+        !exSnow.truncated &&
+        exSnow.frames.length >= 220 &&
+        R.exampleSnow.uniqueFrames >= 200 &&
+        exSnowSample.size === '480x480' &&
+        exSnowSample.nonBlack,
+    };
+    R.checks = checks;
+    R.passed = Object.values(checks).every(Boolean);
+
+    track.stop();
+  } catch (err) {
+    R.error = `${err.name}: ${err.message} ${err.stack || ''}`;
+  }
+
+  document.getElementById('out').textContent = JSON.stringify(R, null, 2);
+  await fetch('/result/media-result.json', { method: 'POST', body: JSON.stringify(R, null, 2) });
+})();
+</script>
+</body>
+</html>
